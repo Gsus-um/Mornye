@@ -7,6 +7,7 @@ import 'package:flutter/foundation.dart'
     show ValueListenable, ValueNotifier, compute, visibleForTesting;
 import 'package:flutter/widgets.dart'
     show AppLifecycleState, WidgetsBinding, WidgetsBindingObserver;
+import 'package:mornye/utils/artist_utils.dart';
 import 'package:mornye/services/playback_notification.dart';
 import 'package:audio_session/audio_session.dart'
     show
@@ -137,19 +138,77 @@ Future<void> notifyPlaybackSourceRelocated(
   await AppStateDatabase.instance.relocatePlaybackSource(previous, replacement);
 }
 
+/// Orders the queue for shuffle, opening with [currentIndex]. With [artistOf],
+/// each artist's songs are spread along the queue instead of bunching up, and
+/// two songs in a row share an artist only when no other choice is left.
 List<int> buildShuffledQueueOrder({
   required int mediaCount,
   required int currentIndex,
   required Random random,
+  String Function(int index)? artistOf,
 }) {
+  final hasCurrent = currentIndex >= 0 && currentIndex < mediaCount;
   final rest = [
     for (var i = 0; i < mediaCount; i++)
       if (i != currentIndex) i,
   ]..shuffle(random);
   return [
-    if (currentIndex >= 0 && currentIndex < mediaCount) currentIndex,
-    ...rest,
+    if (hasCurrent) currentIndex,
+    ...artistOf == null
+        ? rest
+        : _spreadArtists(
+            rest,
+            artistOf,
+            random,
+            previous: hasCurrent ? artistOf(currentIndex) : '',
+          ),
   ];
+}
+
+/// Spaces each artist's songs evenly, with some jitter, then keeps neighbors
+/// apart. An artist holding more than half of what is left goes next, so their
+/// songs do not pile up at the end. An empty name means the artist is unknown
+/// and never counts as a repeat.
+List<int> _spreadArtists(
+  List<int> shuffled,
+  String Function(int index) artistOf,
+  Random random, {
+  required String previous,
+}) {
+  final groups = <Object, List<int>>{};
+  for (final index in shuffled) {
+    final artist = artistOf(index);
+    groups.putIfAbsent(artist.isEmpty ? index : artist, () => []).add(index);
+  }
+  final slots = <int, double>{};
+  final left = <String, int>{};
+  for (final songs in groups.values) {
+    for (var i = 0; i < songs.length; i++) {
+      slots[songs[i]] = (i + random.nextDouble()) / songs.length;
+    }
+    final artist = artistOf(songs.first);
+    if (artist.isNotEmpty) left[artist] = songs.length;
+  }
+  final pending = [...shuffled]..sort((a, b) => slots[a]!.compareTo(slots[b]!));
+
+  final order = <int>[];
+  var last = previous;
+  while (pending.isNotEmpty) {
+    var pick = pending.indexWhere((index) {
+      final artist = artistOf(index);
+      return artist != last && (left[artist] ?? 0) * 2 > pending.length;
+    });
+    if (pick < 0) {
+      pick = pending.indexWhere(
+        (index) => last.isEmpty || artistOf(index) != last,
+      );
+    }
+    final index = pending.removeAt(pick < 0 ? 0 : pick);
+    last = artistOf(index);
+    if (left.containsKey(last)) left[last] = left[last]! - 1;
+    order.add(index);
+  }
+  return order;
 }
 
 /// Returns a safe source-start position for restored playback. A completed
@@ -1996,6 +2055,10 @@ class MusicPlayerHandler extends BaseAudioHandler
       mediaCount: manual.length,
       currentIndex: manual.indexOf(start),
       random: _random,
+      artistOf: (index) {
+        final names = splitArtistNames(_media[manual[index]].artist);
+        return names.isEmpty ? '' : names.first.toLowerCase();
+      },
     );
     _applyQueueOrder([
       ...order.map((index) => _queueItems[manual[index]]),

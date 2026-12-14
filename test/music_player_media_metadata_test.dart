@@ -235,4 +235,25 @@ void main() {
       );
     },
   );
+
+  test('shuffle keeps songs by one artist apart', () {
+    const artists = ['a', 'a', 'a', 'a', 'b', 'b', 'c', 'c', 'd', 'e'];
+    for (var seed = 0; seed < 200; seed++) {
+      final order = buildShuffledQueueOrder(
+        mediaCount: artists.length,
+        currentIndex: 0,
+        random: Random(seed),
+        artistOf: (index) => artists[index],
+      );
+      expect(order.first, 0);
+      expect(order.toSet().length, artists.length);
+      for (var i = 1; i < order.length; i++) {
+        expect(
+          artists[order[i]],
+          isNot(artists[order[i - 1]]),
+          reason: 'seed $seed: $order',
+        );
+      }
+    }
+  });
 }

@@ -915,7 +915,7 @@ class _EagerInitializationState extends ConsumerState<EagerInitialization>
 
       switch (settings.localLibraryAutoScan) {
         case 'on_open':
-          if (elapsed.inMinutes < 10) return;
+          if (elapsed.inMinutes < 1) return;
           break;
         case 'daily':
           if (elapsed.inHours < 24) return;

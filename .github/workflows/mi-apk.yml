@@ -1,0 +1,52 @@
+name: Compilar mi APK
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      MORNYE_DISCORD_SDK: "0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-java@de7274f081f381c8f8158605e0321c36c376e2e6 # v6.0.1
+        with:
+          distribution: "temurin"
+          java-version: "25"
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
+        with:
+          channel: "stable"
+          flutter-version-file: .fvmrc
+          cache: true
+      - run: dart scripts/prepare_flutter_sdk.dart
+      - uses: gradle/actions/setup-gradle@3f5f9adaf7d9fecd50b5935e54106014257a94e6 # v6.4.0
+        with:
+          gradle-version: "9.8.2"
+      - name: Instalar Android SDK y NDK
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
+            "ndk;30.0.16248370" "platforms;android-37.0" "build-tools;37.0.0" "cmake;4.1.2"
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/30.0.16248370" >> "$GITHUB_ENV"
+      - name: Dependencias
+        run: |
+          flutter pub get
+          dart scripts/gen_l10n.dart
+          echo "flutter.sdk=$FLUTTER_ROOT" > android/local.properties
+          sudo apt-get update
+          sudo apt-get install -y libclang-dev
+          cd rust_backend && rustup show
+      - name: Probar el modo aleatorio
+        run: flutter test test/music_player_media_metadata_test.dart
+      - name: Compilar
+        run: bash scripts/build_android.sh --lite --target lib/main.dart
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mi-apk
+          if-no-files-found: error
+          path: build/app/outputs/flutter-apk/*-release.apk
